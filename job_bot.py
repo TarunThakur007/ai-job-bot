@@ -233,10 +233,16 @@ def main() -> None:
     tg_token = os.environ.get("TELEGRAM_TOKEN")
     tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID")
 
-    if not all([gemini_key, tg_token, tg_chat_id]):
-        raise EnvironmentError(
-            "Missing environment variables. Set GEMINI_API_KEY, TELEGRAM_TOKEN, and TELEGRAM_CHAT_ID."
-        )
+        missing = [
+        name for name, val in [
+            ("GEMINI_API_KEY", gemini_key),
+            ("TELEGRAM_TOKEN", tg_token),
+            ("TELEGRAM_CHAT_ID", tg_chat_id),
+        ] if not val
+    ]
+    if missing:
+        raise EnvironmentError(f"Missing these exact variables: {', '.join(missing)}")
+
 
     seen = load_seen_jobs()
 
