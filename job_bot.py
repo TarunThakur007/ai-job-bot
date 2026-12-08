@@ -228,28 +228,27 @@ def send_telegram_messages(jobs: list[dict], token: str, chat_id: str) -> None:
 
 
 # --- Main Pipeline ---
+  
 def main() -> None:
     gemini_key = os.environ.get("GEMINI_API_KEY")
     tg_token = os.environ.get("TELEGRAM_TOKEN")
     tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID")
 
-        missing = [
-        name for name, val in [
-            ("GEMINI_API_KEY", gemini_key),
-            ("TELEGRAM_TOKEN", tg_token),
-            ("TELEGRAM_CHAT_ID", tg_chat_id),
-        ] if not val
-    ]
+    missing = []
+    if not gemini_key:
+        missing.append("GEMINI_API_KEY")
+    if not tg_token:
+        missing.append("TELEGRAM_TOKEN")
+    if not tg_chat_id:
+        missing.append("TELEGRAM_CHAT_ID")
     if missing:
         raise EnvironmentError(f"Missing these exact variables: {', '.join(missing)}")
-
 
     seen = load_seen_jobs()
 
     raw_jobs = fetch_private_jobs() + fetch_gov_jobs()
     print(f"Fetched {len(raw_jobs)} total raw listings.")
 
-    # Deduplicate against seen_jobs.json and within current run
     new_jobs = []
     for job in raw_jobs:
         h = job_hash(job["url"], job["title"])
@@ -269,4 +268,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-  
