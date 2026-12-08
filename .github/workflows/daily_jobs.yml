@@ -15,7 +15,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install python-jobspy beautifulsoup4 requests google-genai
-      - env:
+      - name: Run job bot
+        env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
