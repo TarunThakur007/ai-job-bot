@@ -24,17 +24,32 @@ PRIVATE_SEARCH_TERMS = [
 ]
 
 GOV_PORTALS = [
+    # Tech / Research / AI-heavy Govt Agencies
     {"name": "Digital India Corporation (DIC)", "url": "https://dic.gov.in/jobs/"},
     {"name": "C-DAC", "url": "https://www.cdac.in/index.aspx?id=current_jobs"},
     {"name": "NIC Recruitment", "url": "https://www.nic.in/recruitment/"},
     {"name": "DRDO Careers", "url": "https://www.drdo.gov.in/drdo/careers"},
     {"name": "ISRO Careers", "url": "https://www.isro.gov.in/Careers.html"},
+    {"name": "BARC Recruitment", "url": "https://recruit.barc.gov.in/"},
+    # B.Tech, PSU & Any-Graduate Govt Exams
+    {"name": "SSC (Staff Selection Commission)", "url": "https://ssc.gov.in/"},
+    {"name": "UPSC", "url": "https://upsc.gov.in/whats-new"},
+    {"name": "IBPS (Banking)", "url": "https://www.ibps.in/"},
+    {"name": "RRB (Railways)", "url": "https://www.rrbcdg.gov.in/"},
+    {"name": "BEL (PSU)", "url": "https://bel-india.in/careers/"},
 ]
 
 GOV_KEYWORDS = [
+    # AI / ML / Data Science
     "ai", "artificial intelligence", "machine learning", "ml",
     "data scientist", "data science", "deep learning", "nlp",
-    "llm", "computer vision", "model training", "scientist",
+    "llm", "computer vision", "model training",
+    # B.Tech / Technical / PSU / Any Graduate
+    "b.tech", "btech", "engineer", "scientist", "graduate",
+    "recruitment", "vacancy", "notification", "advt", "advertisement",
+    "cgl", "je", "junior engineer", "management trainee", "trainee",
+    "officer", "po", "clerk", "assistant", "technician", "gate",
+    "executive", "apprentice", "project", "fellow", "cs", "it",
 ]
 
 HEADERS = {
@@ -57,7 +72,6 @@ def load_seen_jobs() -> set:
 
 
 def save_seen_jobs(seen: set) -> None:
-    # Keep the most recent 5,000 hashes so the file stays lightweight
     trimmed = list(seen)[-5000:]
     SEEN_FILE.write_text(json.dumps(trimmed, indent=2), encoding="utf-8")
 
@@ -91,9 +105,9 @@ def fetch_private_jobs() -> list[dict]:
                     "location": str(row.get("location") or "India").strip(),
                     "sector": "Private",
                     "url": url,
-                    "snippet": str(row.get("description") or "")[:400],
+                    "snippet": str(row.get("description") or "")[:350],
                 })
-            time.sleep(2)  # Avoid rate limiting
+            time.sleep(2)
         except Exception as exc:
             print(f"[Private Scraper Warning] '{term}' failed: {exc}")
     return collected
@@ -108,9 +122,10 @@ def fetch_gov_jobs() -> list[dict]:
             soup = BeautifulSoup(resp.text, "html.parser")
             for a in soup.find_all("a", href=True):
                 text = " ".join(a.get_text(strip=True).split())
-                if len(text) < 6:
+                if len(text) < 8:
                     continue
-                if any(kw in text.lower() for kw in GOV_KEYWORDS):
+                lower_text = text.lower()
+                if any(kw in lower_text for kw in GOV_KEYWORDS):
                     full_url = urljoin(portal["url"], a["href"])
                     collected.append({
                         "title": text[:160],
@@ -131,22 +146,25 @@ def filter_jobs_with_gemini(jobs: list[dict], api_key: str) -> list[dict]:
         return []
 
     client = genai.Client(api_key=api_key)
+    batch = jobs[:80]
 
-    # Cap batch size to keep prompt fast and within token limits
-    batch = jobs[:60]
     prompt = f"""
-You are a strict technical recruiter filtering job listings for a candidate targeting:
-AI Engineering, Machine Learning, LLM/Model Training, Deep Learning, NLP, Computer Vision, and Data Science.
+You are a strict career assistant filtering job listings for a B.Tech (CS/IT) graduate in India.
 
-Review the JSON list of jobs below:
-- KEEP only genuine technical roles in the target domains (both Private and Government).
-- REJECT non-technical sales/marketing roles mentioning AI, pure Excel/BI reporting roles, or irrelevant links (like navigation links).
-- Score each kept job from 1 to 10 based on relevance. Keep only jobs with match_score >= 7.
+Evaluate the JSON list of listings below and KEEP only items that fit one of these 3 categories:
+1. "AI/ML & Data Science (Private)" -> Genuine private-sector AI, Machine Learning, LLM/Model Training, NLP, Computer Vision, or Data Science roles.
+2. "AI/ML & Data Science (Govt)" -> Government/PSU/Research roles in AI, ML, Data Science, or Scientific Computing.
+3. "Govt Jobs (B.Tech / Any Graduate)" -> Active Indian government or PSU recruitment notifications open to B.Tech/Engineering graduates or Any Graduate (e.g., SSC CGL, RRB, UPSC, IBPS PO/Clerk, PSU Engineer/Trainee, Scientist, Technical Officer).
+
+STRICT REJECTION RULES:
+- REJECT admit cards, exam results, answer keys, cutoffs, tender notices, syllabus PDFs, or generic website navigation links (like "Home", "Careers", "Apply Online").
+- REJECT non-technical private sales/marketing roles mentioning AI or pure Excel/BI roles.
+- Score each kept item from 1 to 10 based on relevance and clarity. Keep only items with match_score >= 7.
 
 Return ONLY a JSON array of objects with these exact keys:
-"title", "company", "location", "sector", "match_score", "url", "reason"
+"title", "company", "location", "category", "match_score", "url", "reason"
 
-Jobs to evaluate:
+Listings to evaluate:
 {json.dumps(batch, ensure_ascii=False)}
 """
 
@@ -176,21 +194,25 @@ def send_telegram_messages(jobs: list[dict], token: str, chat_id: str) -> None:
             endpoint,
             json={
                 "chat_id": chat_id,
-                "text": "No new high-match AI/ML/Data Science jobs found in the last 24 hours.",
+                "text": "No new high-match AI/ML or Govt (B.Tech / Graduate) job openings found in the last 24 hours.",
             },
             timeout=15,
         )
         return
 
-    gov_jobs = [j for j in jobs if j.get("sector") == "Government"]
-    priv_jobs = [j for j in jobs if j.get("sector") != "Government"]
+    categories = [
+        "AI/ML & Data Science (Govt)",
+        "Govt Jobs (B.Tech / Any Graduate)",
+        "AI/ML & Data Science (Private)",
+    ]
 
-    lines = [f"<b>Daily AI / ML / Data Science Job Digest ({len(jobs)} new)</b>\n"]
+    lines = [f"<b>Daily Job Digest ({len(jobs)} new)</b>\n"]
 
-    def format_section(header: str, items: list[dict]) -> None:
+    for cat in categories:
+        items = [j for j in jobs if j.get("category") == cat]
         if not items:
-            return
-        lines.append(f"\n<b>--- {header} ---</b>")
+            continue
+        lines.append(f"\n<b>--- {html.escape(cat)} ---</b>")
         for idx, j in enumerate(items, 1):
             title = html.escape(str(j.get("title", "Untitled")))
             company = html.escape(str(j.get("company", "Unknown")))
@@ -205,10 +227,6 @@ def send_telegram_messages(jobs: list[dict], token: str, chat_id: str) -> None:
                 f"   <a href=\"{url}\">Apply / View Notice</a>\n"
             )
 
-    format_section("Government Sector", gov_jobs)
-    format_section("Private Sector", priv_jobs)
-
-    # Split into chunks under Telegram's 4096-character limit
     message = "\n".join(lines)
     chunks = [message[i : i + 3800] for i in range(0, len(message), 3800)]
 
@@ -228,7 +246,6 @@ def send_telegram_messages(jobs: list[dict], token: str, chat_id: str) -> None:
 
 
 # --- Main Pipeline ---
-  
 def main() -> None:
     gemini_key = os.environ.get("GEMINI_API_KEY")
     tg_token = os.environ.get("TELEGRAM_TOKEN")
@@ -268,3 +285,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    
