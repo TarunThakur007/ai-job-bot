@@ -1,7 +1,7 @@
 name: Daily AI ML Job Bot
 on:
   schedule:
-    - cron: "30 3 * * *"  # 9:00 AM IST daily
+    - cron: "17 3 * * *"  # ~8:47 AM IST (avoids 9:00 AM GitHub queue delays)
   workflow_dispatch:
 
 jobs:
@@ -9,18 +9,17 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: pip install python-jobspy beautifulsoup4 requests google-genai
-      - name: Run job bot
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python job_bot.py
+      - run: python job_bot.py
       - name: Save seen jobs cache
         run: |
           git config user.name "job-bot"
