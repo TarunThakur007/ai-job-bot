@@ -105,7 +105,8 @@ def fetch_private_jobs() -> list[dict]:
                     "location": str(row.get("location") or "India").strip(),
                     "sector": "Private",
                     "url": url,
-                    "snippet": str(row.get("description") or "")[:350],
+                    # Capture fuller description for Gemini to summarize
+                    "snippet": str(row.get("description") or "")[:1500],
                 })
             time.sleep(2)
         except Exception as exc:
@@ -140,13 +141,13 @@ def fetch_gov_jobs() -> list[dict]:
     return collected
 
 
-# --- Gemini Filtering ---
+# --- Gemini Filtering & Description Extraction ---
 def filter_jobs_with_gemini(jobs: list[dict], api_key: str) -> list[dict]:
     if not jobs:
         return []
 
     client = genai.Client(api_key=api_key)
-    batch = jobs[:80]
+    batch = jobs[:50]
 
     prompt = f"""
 You are a strict career assistant filtering job listings for a B.Tech (CS/IT) graduate in India.
@@ -161,8 +162,13 @@ STRICT REJECTION RULES:
 - REJECT non-technical private sales/marketing roles mentioning AI or pure Excel/BI roles.
 - Score each kept item from 1 to 10 based on relevance and clarity. Keep only items with match_score >= 7.
 
+For each kept listing, extract a clear, concise summary from the provided snippet:
+- "role_summary": 1-2 sentences describing the core responsibilities / what the role does.
+- "skills_and_eligibility": Key required skills, tech stack, experience level, or degree eligibility (e.g., "B.Tech CS/IT, Python, PyTorch" or "Any Graduate; check official notice for age/exam details").
+- "deadline": Application deadline if mentioned in the text, otherwise "Check link".
+
 Return ONLY a JSON array of objects with these exact keys:
-"title", "company", "location", "category", "match_score", "url", "reason"
+"title", "company", "location", "category", "match_score", "url", "role_summary", "skills_and_eligibility", "deadline"
 
 Listings to evaluate:
 {json.dumps(batch, ensure_ascii=False)}
@@ -206,29 +212,45 @@ def send_telegram_messages(jobs: list[dict], token: str, chat_id: str) -> None:
         "AI/ML & Data Science (Private)",
     ]
 
-    lines = [f"<b>Daily Job Digest ({len(jobs)} new)</b>\n"]
+    blocks = [f"<b>Daily Job Digest ({len(jobs)} new)</b>"]
 
     for cat in categories:
         items = [j for j in jobs if j.get("category") == cat]
         if not items:
             continue
-        lines.append(f"\n<b>--- {html.escape(cat)} ---</b>")
+        blocks.append(f"\n<b>--- {html.escape(cat)} ---</b>")
         for idx, j in enumerate(items, 1):
             title = html.escape(str(j.get("title", "Untitled")))
             company = html.escape(str(j.get("company", "Unknown")))
             loc = html.escape(str(j.get("location", "India")))
             score = j.get("match_score", "-")
-            reason = html.escape(str(j.get("reason", "")))
+            role_summary = html.escape(str(j.get("role_summary", "See official link for full details.")))
+            skills = html.escape(str(j.get("skills_and_eligibility", "Check official notice.")))
+            deadline = html.escape(str(j.get("deadline", "Check link")))
             url = html.escape(str(j.get("url", "")))
-            lines.append(
+
+            blocks.append(
                 f"{idx}. <b>{title}</b> ({score}/10)\n"
-                f"   {company} | {loc}\n"
-                f"   <i>{reason}</i>\n"
-                f"   <a href=\"{url}\">Apply / View Notice</a>\n"
+                f"<b>Org:</b> {company} | <b>Loc:</b> {loc}\n"
+                f"<b>Role:</b> {role_summary}\n"
+                f"<b>Skills / Eligibility:</b> {skills}\n"
+                f"<b>Deadline:</b> {deadline}\n"
+                f"<a href=\"{url}\">Apply / View Official Notice</a>"
             )
 
-    message = "\n".join(lines)
-    chunks = [message[i : i + 3800] for i in range(0, len(message), 3800)]
+    # Split safely by complete job blocks (never mid-HTML tag)
+    chunks = []
+    current = ""
+    for block in blocks:
+        candidate = f"{current}\n\n{block}" if current else block
+        if len(candidate) > 3800:
+            if current:
+                chunks.append(current)
+            current = block
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
 
     for chunk in chunks:
         resp = requests.post(
